@@ -32,14 +32,16 @@ Either way, open a new terminal window afterwards. Requires zsh (the macOS defau
 Inside Claude Code, in the window you're working in:
 
 ```
-/claude-color                 list the colors
+/claude-color                 turn the color off, or pick a random one if it's off
 /claude-color poe             use a palette color
 /claude-color #2a2240         use any hex
 /claude-color something warm  describe it and Claude picks a color
+/claude-color off             no color for this project
 /claude-color default         back to the automatic color
+/claude-color list            list the colors
 ```
 
-Simple commands like these are applied by a prompt hook the instant you press Enter, and Claude just confirms in one line. Descriptions like "something warm" go to Claude to interpret. The window changes right away, and the choice is saved for that project. Bold text and the cursor take the secondary color of a college football team whose main color matches the background (Oregon yellow on forest, Navy gold on navy, LSU gold on poe). `/claude-color accent <mode>` switches to `complement` (vivid opposite hue), `tint` (same hue), `white`, or any hex, such as `'#d4b26a'`.
+Simple commands like these are applied by a prompt hook the instant you press Enter, and Claude just confirms in one line. Descriptions like "something warm" go to Claude to interpret. The window changes right away, and the choice is saved for that project, including `off`: the project stays untinted until you pick a color, run `/claude-color` again, or go back to `default`. Bold text and the cursor take the secondary color of a college football team whose main color matches the background (Oregon yellow on forest, Navy gold on navy, LSU gold on poe). `/claude-color accent <mode>` switches to `complement` (vivid opposite hue), `tint` (same hue), `white`, or any hex, such as `'#d4b26a'`.
 
 | Color | Background | Bold text (a team's secondary color) |
 | --- | --- | --- |
@@ -53,12 +55,13 @@ Simple commands like these are applied by a prompt hook the instant you press En
 The same works from a regular shell:
 
 ```sh
-claude-color              # this project's color
+claude-color              # toggle: off, or a random color
+claude-color status       # this project's color
 claude-color list         # palette with swatches
 claude-color dune         # set it (saved + applied now)
 claude-color preview '#203040'   # try it without saving
 claude-color accent complement   # bold/cursor: pair | white | complement | tint | #hex
-claude-color default | rules
+claude-color off | default | rules
 ```
 
 Tab completion works in zsh: `claude-color <Tab>` lists the colors and commands, and `claude-color accent <Tab>` lists the accent modes.
@@ -84,7 +87,7 @@ Light backgrounds (like dune) automatically get dark text and a darker accent.
 notes                   #1a3328
 ```
 
-An absolute path matches that project exactly. Any other text matches every project whose path contains it. The first match wins, and `/claude-color <color>` writes exact-path rules at the top.
+Use `off` instead of a hex to leave a project untinted. An absolute path matches that project exactly. Any other text matches every project whose path contains it. The first match wins, and `/claude-color <color>` writes exact-path rules at the top.
 
 ## Settings
 
