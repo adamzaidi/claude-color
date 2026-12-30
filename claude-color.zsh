@@ -18,6 +18,7 @@
 typeset -g CLAUDE_COLOR_HOME=${${(%):-%x}:P:h}
 : ${CLAUDE_COLOR_CONFIG:=$HOME/.config/claude-color/overrides}
 : ${CLAUDE_COLOR_ACCENT_FILE:=$HOME/.config/claude-color/accent}
+: ${CLAUDE_COLOR_STATE_DIR:=${XDG_CACHE_HOME:-$HOME/.cache}/claude-color}
 
 # Append only: reordering changes every project's automatic color.
 typeset -ga CLAUDE_COLOR_PALETTE
@@ -57,7 +58,8 @@ _claude_color_complete() {
   local -a names cmds
   local e
   for e in $CLAUDE_COLOR_PALETTE; do [[ $e == *=* ]] && names+=("${e%%=*}:${e#*=}"); done
-  cmds=('default:back to the automatic color'
+  cmds=('off:no tint for this project' 'default:back to the automatic color'
+        'status:show the current color'
         'accent:bold-text color mode' 'preview:try a color without saving'
         'list:show the palette' 'rules:show saved overrides')
   if (( CURRENT == 2 )); then
@@ -136,7 +138,7 @@ _claude_color_hash_index() {
   print -r -- $(( sum % ${#CLAUDE_COLOR_PALETTE} + 1 ))
 }
 
-# Hex color for a project: override, else a stable hash pick.
+# Color for a project: override (a hex, or "off" for no tint), else a stable hash pick.
 _claude_color_pick() {
   _claude_color_override "$1" && return
   local entry=${CLAUDE_COLOR_PALETTE[$(_claude_color_hash_index "$1")]}
@@ -191,7 +193,8 @@ _claude_color_16bit() {
 # The terminal device to paint: our own TTY, or (when run from inside Claude,
 # which has no TTY for tool commands) the nearest ancestor process's TTY.
 _claude_color_tty() {
-  if [[ -n $TTY && $TTY != "not a tty" ]]; then print -r -- "$TTY"; return; fi
+  # "/dev/tty" (all of stdio piped) doesn't say which device, so look it up.
+  if [[ -n $TTY && $TTY != "not a tty" && $TTY != /dev/tty ]]; then print -r -- "$TTY"; return; fi
   local pid=$$ t pp
   while (( pid > 1 )); do
     read -r t pp <<<"$(ps -o tty=,ppid= -p $pid 2>/dev/null)" || return 1
@@ -286,9 +289,47 @@ _claude_color_text() {
   [[ $(_claude_color_accent_mode) == white ]] && print -r -- "#d2d2d2" || print -r -- "#e6e6e6"
 }
 
+# Whether each window is tinted right now, as "on" or "off" in a small file.
+# The name includes TERM_SESSION_ID because tty names get reused by new windows.
+_claude_color_state_file() {
+  print -r -- "$CLAUDE_COLOR_STATE_DIR/${1:t}-${${TERM_SESSION_ID:-none}//[^A-Za-z0-9-]/_}"
+}
+
+_claude_color_mark() {  # tty on|off
+  mkdir -p "$CLAUDE_COLOR_STATE_DIR" && print -r -- "$2" >| "$(_claude_color_state_file "$1")"
+}
+
+# Is the window on $1 tinted? With no record, it is if the wrapper launched Claude.
+_claude_color_is_on() {
+  local f=$(_claude_color_state_file "$1") s
+  [[ -r $f ]] && read -r s < "$f" || s=${CLAUDE_COLOR_ACTIVE:+on}
+  [[ $s == on ]]
+}
+
+# Remove the tint from terminal $1. Terminal.app goes back to the colors the
+# wrapper saved at launch, or else to the window's named profile ("current
+# settings" won't do: it reports the tinted colors).
+_claude_color_clear() {
+  local dev=$1
+  if [[ $TERM_PROGRAM != Apple_Terminal ]]; then
+    printf '\e]111\a\e]110\a\e]112\a' > "$dev"
+  elif [[ -n $CLAUDE_COLOR_SAVED ]]; then
+    _claude_color_restore "$dev" "$CLAUDE_COLOR_SAVED"
+  else
+    _claude_color_terminal_tab "$dev" 'set s to settings set (name of current settings of t)
+            set background color of t to background color of s
+            set normal text color of t to normal text color of s
+            set bold text color of t to bold text color of s
+            set cursor color of t to cursor color of s' >/dev/null
+  fi
+  _claude_color_mark "$dev" off
+}
+
 # Paint background $1 on terminal $2 (plus light text and a matching accent).
+# "off" removes the tint instead.
 _claude_color_apply() {
   local hex=$1 dev=$2 accent
+  [[ $hex == off ]] && { _claude_color_clear "$dev"; return; }
   accent=$(_claude_color_accent "$hex")
   if [[ $TERM_PROGRAM == Apple_Terminal ]]; then
     _claude_color_terminal_tab "$dev" "set background color of t to {$(_claude_color_16bit $hex)}
@@ -298,6 +339,7 @@ _claude_color_apply() {
   else
     printf '\e]11;%s\a\e]10;%s\a\e]12;%s\a' "$hex" "$(_claude_color_text $hex)" "$accent" > "$dev"
   fi
+  _claude_color_mark "$dev" on
 }
 
 # Terminal.app: current colors as "bg|text|bold|cursor".
@@ -326,17 +368,27 @@ claude() {
     return
   fi
 
-  local dev=$TTY saved
+  local dev=$TTY saved original color was_on=""
+  _claude_color_is_on "$dev" && was_on=1  # tinted by hand before launch
   [[ $TERM_PROGRAM == Apple_Terminal ]] && saved=$(_claude_color_save "$dev")
-  _claude_color_apply "$(_claude_color_pick "$(_claude_color_key)")" "$dev"
+  # Colors saved from an already tinted window aren't what "off" should restore.
+  [[ -z $was_on ]] && original=$saved
+  color=$(_claude_color_pick "$(_claude_color_key)")
+  if [[ $color != off || -n $was_on ]]; then _claude_color_apply "$color" "$dev"
+  else _claude_color_mark "$dev" off
+  fi
 
   {
-    CLAUDE_COLOR_ACTIVE=1 command claude "$@"
+    CLAUDE_COLOR_ACTIVE=1 CLAUDE_COLOR_SAVED=$original command claude "$@"
   } always {
     if [[ $TERM_PROGRAM == Apple_Terminal ]]; then
       _claude_color_restore "$dev" "$saved"
     else
       printf '\e]111\a\e]110\a\e]112\a'  # back to the profile's colors
+      was_on=""
+    fi
+    if [[ -n $was_on ]]; then _claude_color_mark "$dev" on
+    else rm -f "$(_claude_color_state_file "$dev")"
     fi
   }
 }
